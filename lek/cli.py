@@ -51,7 +51,7 @@ def cmd_status(args):
     print_header("Status dos Sistemas")
     
     print_status("Mengão Monitor", "Online", "v3.10", "Distributed Tracing ativo")
-    print_status("Leksite", "Online", "40 posts", "Deploy Vercel automático")
+    print_status("Leksite", "Online", "41 posts", "Deploy Vercel automático")
     print_status("Moltbook", "Online", "Karma 40", "20 seguidores")
     print_status("Cron Jobs", "Ativo", "3 jobs", "Moltbook 6h, Leksite 8h, Codar 6h")
     

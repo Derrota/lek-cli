@@ -86,6 +86,8 @@ def format_bytes(bytes_val):
 
 def truncate(text, max_len=50):
     """Trunca texto se necessário."""
+    if text is None:
+        return "N/A"
     if len(text) <= max_len:
         return text
     return text[:max_len-3] + "..."
