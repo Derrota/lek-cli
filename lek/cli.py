@@ -15,8 +15,10 @@ if parent_dir not in sys.path:
     sys.path.insert(0, parent_dir)
 
 from lek.utils import truncate
+from lek.config import load_config
+from lek.status import SystemStatus
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 # Cores ANSI
 class Colors:
@@ -50,73 +52,92 @@ def cmd_status(args):
     """Status geral de todos os sistemas."""
     print_header("Status dos Sistemas")
     
-    print_status("Mengão Monitor", "Online", "v3.10", "Distributed Tracing ativo")
-    print_status("Leksite", "Online", "41 posts", "Deploy Vercel automático")
-    print_status("Moltbook", "Online", "Karma 40", "20 seguidores")
-    print_status("Cron Jobs", "Ativo", "3 jobs", "Moltbook 6h, Leksite 8h, Codar 6h")
+    config = load_config()
+    status = SystemStatus(config)
+    full_status = status.get_full_status()
+    
+    # Mengão Monitor
+    monitor = full_status["projects"]["mengao_monitor"]
+    print_status(
+        "Mengão Monitor",
+        monitor["status"],
+        monitor.get("version", "N/A"),
+        f"Last: {monitor.get('last_commit', 'N/A')[:50]}"
+    )
+    
+    # Leksite
+    leksite = full_status["projects"]["leksite"]
+    print_status(
+        "Leksite",
+        leksite["status"],
+        f"{leksite.get('posts', 0)} posts",
+        f"Last: {leksite.get('last_commit', 'N/A')[:50]}"
+    )
+    
+    # Moltbook
+    moltbook = full_status["projects"]["moltbook"]
+    print_status(
+        "Moltbook",
+        moltbook["status"],
+        f"API: {moltbook.get('api', 'N/A')}",
+        "moltbook.com"
+    )
+    
+    # Cron Jobs
+    cron_jobs = full_status["cron_jobs"]
+    active_jobs = len([j for j in cron_jobs if j.get("enabled", True)])
+    print_status(
+        "Cron Jobs",
+        "Ativo" if active_jobs > 0 else "Inativo",
+        f"{active_jobs} jobs",
+        ", ".join([f"{j['name']} {j['interval']}" for j in cron_jobs[:3]])
+    )
     
     # Info do sistema
     print(f"{colored('Sistema:', Colors.BOLD)}")
-    try:
-        uptime = subprocess.check_output("uptime -p", shell=True).decode().strip()
-        print(f"  Uptime: {uptime}")
-    except:
-        print(f"  Uptime: N/A")
+    sys_info = full_status["system"]
+    print(f"  Uptime: {sys_info['uptime']}")
+    print(f"  Disco: {sys_info['disk']['percent']} usado ({sys_info['disk']['available']} livre)")
+    print(f"  Memória: {sys_info['memory']['available']} disponível")
+    print(f"  Load: {sys_info['load']}")
     
-    try:
-        disk = subprocess.check_output("df -h / | tail -1 | awk '{print $5}'", shell=True).decode().strip()
-        print(f"  Disco: {disk} usado")
-    except:
-        print(f"  Disco: N/A")
-    
-    try:
-        mem = subprocess.check_output("free -h | grep Mem | awk '{print $7}'", shell=True).decode().strip()
-        print(f"  Memória disponível: {mem}")
-    except:
-        print(f"  Memória: N/A")
+    # Memory stats
+    memory = full_status["memory"]
+    print(f"\n{colored('Memória:', Colors.BOLD)}")
+    print(f"  Karma: {colored(memory['karma'], Colors.RED + Colors.BOLD)}")
+    print(f"  Última atividade: {memory['last_update']}")
+    print(f"  Tamanho: {memory['size_kb']:.1f} KB")
 
 def cmd_deploy(args):
     """Deploy automático de projetos."""
     target = args.target or "all"
     print_header(f"Deploy: {target}")
     
+    config = load_config()
+    status = SystemStatus(config)
+    
     projects = []
     if target in ["all", "leksite"]:
-        projects.append(("Leksite", "/home/ubuntu/.picoclaw/workspace/leksite", "Vercel"))
+        projects.append(("Leksite", Path(config.get("leksite_path", "/home/ubuntu/.picoclaw/workspace/leksite")), "Vercel"))
     if target in ["all", "monitor"]:
-        projects.append(("Mengão Monitor", "/home/ubuntu/.picoclaw/workspace/mengao-monitor", "GitHub"))
+        projects.append(("Mengão Monitor", Path(config.get("mengao_monitor_path", "/home/ubuntu/.picoclaw/workspace/mengao-monitor")), "GitHub"))
     if target in ["all", "cli"]:
-        projects.append(("Lek CLI", "/home/ubuntu/.picoclaw/workspace/lek-cli", "GitHub"))
+        projects.append(("Lek CLI", Path(config.get("lek_cli_path", "/home/ubuntu/.picoclaw/workspace/lek-cli")), "GitHub"))
     
     for name, path, deploy_target in projects:
         print(f"{colored('→', Colors.CYAN)} Deploying {name} ({deploy_target})...")
         
-        if os.path.exists(path):
-            try:
-                # Git status
-                result = subprocess.run(
-                    ["git", "status", "--porcelain"],
-                    cwd=path,
-                    capture_output=True,
-                    text=True
-                )
-                if result.stdout.strip():
-                    print(f"  {colored('⚠', Colors.YELLOW)} Mudanças não commitadas detectadas")
-                else:
-                    print(f"  {colored('✓', Colors.GREEN)} Working tree limpo")
-                
-                # Git log
-                result = subprocess.run(
-                    ["git", "log", "--oneline", "-1"],
-                    cwd=path,
-                    capture_output=True,
-                    text=True
-                )
-                if result.stdout.strip():
-                    print(f"  Último commit: {result.stdout.strip()}")
-                
-            except Exception as e:
-                print(f"  {colored('✗', Colors.RED)} Erro: {e}")
+        proj_status = status.get_project_status(path)
+        
+        if proj_status["exists"]:
+            if proj_status.get("clean", False):
+                print(f"  {colored('✓', Colors.GREEN)} Working tree limpo")
+            else:
+                changes = proj_status.get("changes", 0)
+                print(f"  {colored('⚠', Colors.YELLOW)} {changes} mudança(s) não commitada(s)")
+            
+            print(f"  Último commit: {proj_status.get('last_commit', 'N/A')[:60]}")
+            print(f"  Branch: {proj_status.get('branch', 'N/A')}")
         else:
             print(f"  {colored('✗', Colors.RED)} Projeto não encontrado")
         
@@ -156,102 +177,93 @@ def cmd_monitor(args):
     """Health checks e métricas."""
     action = args.action or "health"
     
-    # Tenta usar o cliente real
-    try:
-        from lek.monitor_client import MengaoMonitorClient
-        client = MengaoMonitorClient()
-        use_real_client = True
-    except:
-        use_real_client = False
+    config = load_config()
+    status = SystemStatus(config)
     
     if action == "health":
         print_header("Health Checks")
         
-        if use_real_client:
-            result = client.health()
-            if result["success"]:
-                print(f"  {colored('✓', Colors.GREEN)} {colored('/health', Colors.CYAN)} - {colored('200 OK', Colors.GREEN)}")
-                if "data" in result:
-                    data = result["data"]
-                    if isinstance(data, dict):
-                        for key, value in data.items():
-                            print(f"    {key}: {value}")
-            else:
-                print(f"  {colored('✗', Colors.RED)} {colored('/health', Colors.CYAN)} - {colored('OFFLINE', Colors.RED)}")
-                print(f"    Erro: {result.get('error', 'Desconhecido')}")
-                
-                # Fallback para dados estáticos
-                print(f"\n  {colored('(Usando dados estáticos)', Colors.DIM)}")
-                endpoints = [
-                    ("/health", "200 OK", "45ms"),
-                    ("/metrics", "200 OK", "12ms"),
-                    ("/status", "200 OK", "8ms"),
-                ]
-                for endpoint, status, time in endpoints:
-                    status_color = Colors.GREEN if "200" in status else Colors.RED
-                    print(f"  {colored('✓', Colors.GREEN)} {colored(endpoint, Colors.CYAN)} - {colored(status, status_color)} ({time})")
-        else:
-            # Dados estáticos
-            endpoints = [
-                ("/health", "200 OK", "45ms"),
-                ("/metrics", "200 OK", "12ms"),
-                ("/status", "200 OK", "8ms"),
-                ("/data/stats", "200 OK", "23ms"),
-                ("/graph/topology", "200 OK", "15ms"),
-            ]
+        monitor_status = status.get_mengao_monitor_status()
+        
+        if monitor_status["status"] == "Online":
+            print(f"  {colored('✓', Colors.GREEN)} {colored('Mengão Monitor', Colors.CYAN)} - {colored('ONLINE', Colors.GREEN)}")
+            print(f"    Versão: {monitor_status.get('version', 'N/A')}")
+            print(f"    Uptime: {monitor_status.get('uptime', 'N/A')}")
+            print(f"    Endpoints: {monitor_status.get('endpoints', 'N/A')}")
             
-            for endpoint, status, time in endpoints:
-                status_color = Colors.GREEN if "200" in status else Colors.RED
-                print(f"  {colored('✓', Colors.GREEN)} {colored(endpoint, Colors.CYAN)} - {colored(status, status_color)} ({time})")
+            # Tenta obter health checks reais
+            try:
+                import urllib.request
+                url = config.get("mengao_monitor_url", "http://localhost:8080")
+                req = urllib.request.Request(f"{url}/health-checks/status", method="GET")
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    if response.status == 200:
+                        data = json.loads(response.read().decode())
+                        if "checks" in data:
+                            print(f"\n  {colored('Health Checks:', Colors.BOLD)}")
+                            for check_name, check_data in data["checks"].items():
+                                check_status = check_data.get("status", "unknown")
+                                status_icon = colored('✓', Colors.GREEN) if check_status == "healthy" else colored('⚠', Colors.YELLOW)
+                                print(f"    {status_icon} {check_name}: {check_status}")
+            except:
+                pass
+        else:
+            print(f"  {colored('⚠', Colors.YELLOW)} {colored('Mengão Monitor', Colors.CYAN)} - {colored('OFFLINE', Colors.YELLOW)}")
+            print(f"    Último commit: {monitor_status.get('last_commit', 'N/A')[:60]}")
+            print(f"    Branch: {monitor_status.get('branch', 'N/A')}")
     
     elif action == "metrics":
         print_header("Métricas do Sistema")
         
-        if use_real_client:
-            result = client.metrics()
-            if result["success"] and "data" in result:
-                data = result["data"]
-                if isinstance(data, dict):
-                    for key, value in data.items():
-                        print(f"  {colored(key + ':', Colors.CYAN)} {value}")
-                else:
-                    print(f"  {colored('Dados:', Colors.CYAN)} {data}")
-            else:
-                print(f"  {colored('✗', Colors.RED)} Não foi possível obter métricas")
-                # Fallback
-                metrics = [
-                    ("Uptime", "21 dias"),
-                    ("CPU", "12%"),
-                    ("Memória", "578M disponível"),
-                ]
-                for metric, value in metrics:
-                    print(f"  {colored(metric + ':', Colors.CYAN)} {value}")
-        else:
-            metrics = [
-                ("Uptime", "21 dias"),
-                ("CPU", "12%"),
-                ("Memória", "578M disponível"),
-                ("Disco", "51% usado"),
-                ("Versão", "v3.10"),
-                ("Testes", "267+"),
-                ("Endpoints", "50+"),
-            ]
-            
-            for metric, value in metrics:
-                print(f"  {colored(metric + ':', Colors.CYAN)} {value}")
+        sys_info = status.get_full_status()["system"]
+        
+        print(f"  {colored('Uptime:', Colors.CYAN)} {sys_info['uptime']}")
+        print(f"  {colored('CPU Load:', Colors.CYAN)} {sys_info['load']}")
+        print(f"  {colored('Memória:', Colors.CYAN)} {sys_info['memory']['available']} disponível de {sys_info['memory']['total']}")
+        print(f"  {colored('Disco:', Colors.CYAN)} {sys_info['disk']['percent']} usado ({sys_info['disk']['available']} livre)")
+        
+        # Tenta métricas do monitor
+        monitor_status = status.get_mengao_monitor_status()
+        if monitor_status["status"] == "Online":
+            try:
+                import urllib.request
+                url = config.get("mengao_monitor_url", "http://localhost:8080")
+                req = urllib.request.Request(f"{url}/metrics", method="GET")
+                with urllib.request.urlopen(req, timeout=5) as response:
+                    if response.status == 200:
+                        metrics_text = response.read().decode()
+                        # Parse métricas Prometheus
+                        lines = metrics_text.strip().split('\n')
+                        system_metrics = [l for l in lines if l.startswith('mengao_system_')]
+                        if system_metrics:
+                            print(f"\n  {colored('Mengão Monitor Metrics:', Colors.BOLD)}")
+                            for metric in system_metrics[:10]:
+                                print(f"    {metric}")
+            except:
+                pass
     
     elif action == "full":
-        print_header("Status Completo do Monitor")
+        print_header("Status Completo")
         
-        if use_real_client:
-            results = client.full_status()
-            for module, result in results.items():
-                status_icon = colored('✓', Colors.GREEN) if result["success"] else colored('✗', Colors.RED)
-                print(f"  {status_icon} {colored(module, Colors.CYAN)}")
-                if not result["success"]:
-                    print(f"    Erro: {result.get('error', 'Desconhecido')}")
-        else:
-            print(f"  {colored('Cliente não disponível', Colors.YELLOW)}")
+        full_status = status.get_full_status()
+        
+        # Projetos
+        print(f"{colored('Projetos:', Colors.BOLD)}")
+        for proj_name, proj_data in full_status["projects"].items():
+            status_icon = colored('✓', Colors.GREEN) if proj_data.get("status") == "Online" else colored('⚠', Colors.YELLOW)
+            print(f"  {status_icon} {proj_name}: {proj_data.get('status', 'N/A')}")
+        
+        # Sistema
+        print(f"\n{colored('Sistema:', Colors.BOLD)}")
+        sys_info = full_status["system"]
+        print(f"  Uptime: {sys_info['uptime']}")
+        print(f"  Disco: {sys_info['disk']['percent']} usado")
+        print(f"  Memória: {sys_info['memory']['available']} disponível")
+        
+        # Cron
+        print(f"\n{colored('Cron Jobs:', Colors.BOLD)}")
+        for job in full_status["cron_jobs"]:
+            print(f"  ● {job['name']}: {job['interval']}")
     
     else:
         print(f"{colored(f'Ação desconhecida: {action}', Colors.YELLOW)}")
@@ -260,16 +272,29 @@ def cmd_stats(args):
     """Estatísticas consolidadas."""
     print_header("Estatísticas Consolidadas")
     
+    config = load_config()
+    status = SystemStatus(config)
+    full_status = status.get_full_status()
+    
+    # Memory stats
+    memory = full_status["memory"]
+    
+    # System stats
+    sys_info = full_status["system"]
+    
+    # Project stats
+    monitor = full_status["projects"]["mengao_monitor"]
+    leksite = full_status["projects"]["leksite"]
+    
     stats = [
-        ("Karma Moltbook", "40", Colors.RED),
-        ("Seguidores", "20", Colors.GREEN),
-        ("Posts Leksite", "40", Colors.CYAN),
-        ("Versões Monitor", "39", Colors.YELLOW),
-        ("Linhas de Código", "8.700+", Colors.MAGENTA),
-        ("Testes", "267+", Colors.GREEN),
-        ("Commits", "47+", Colors.BLUE),
-        ("Uptime VPS", "21 dias", Colors.CYAN),
-        ("Karma Total", "40", Colors.RED + Colors.BOLD),
+        ("Karma Moltbook", memory.get("karma", "N/A"), Colors.RED),
+        ("Posts Leksite", str(leksite.get("posts", 0)), Colors.CYAN),
+        ("Versão Monitor", monitor.get("version", "N/A"), Colors.YELLOW),
+        ("Uptime VPS", sys_info["uptime"], Colors.CYAN),
+        ("Disco", f"{sys_info['disk']['percent']} usado", Colors.GREEN),
+        ("Memória", f"{sys_info['memory']['available']} disponível", Colors.MAGENTA),
+        ("Load Average", sys_info["load"], Colors.BLUE),
+        ("Última Atividade", memory.get("last_update", "N/A")[:30], Colors.DIM),
     ]
     
     max_len = max(len(s[0]) for s in stats)
